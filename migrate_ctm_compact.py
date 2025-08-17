@@ -1,5 +1,8 @@
 import os,sys
-from PIL import Image
+from typing import Any, TypeVar
+import numpy as np
+import numpy.typing as npt
+from PIL import Image,PyAccess
 
 def getProps(propFile:str):
     props={}
@@ -8,6 +11,11 @@ def getProps(propFile:str):
             splitted=line.split("=")
             props[splitted[0].strip()]=splitted[1].strip()
     return props
+
+def saveProps(propFile:str,props:dict[str,str]):
+    with open(propFile,"w") as file:
+        for key,value in props.items():
+            file.write(f"{key}={value}\n")
 
 def getImagesNames(props:dict):
     tilesParam=props.get("tiles",None)
@@ -82,14 +90,56 @@ def testCTMMappings():
         print(f"""{key}\n{MAPPINGS_EXAMPLE[value[0]][0]}{MAPPINGS_EXAMPLE[value[1]][1]}
               \n{MAPPINGS_EXAMPLE[value[2]][2]}{MAPPINGS_EXAMPLE[value[3]][3]}""")
 
-def extractCTMCompact(dir:str,images:list[str]):
-    os.makedirs(dir)
-    
-    
+def makeSourceImageArrays(sourceimagePaths:list[str]):
+    images:list[tuple[npt.NDArray,npt.NDArray,npt.NDArray,npt.NDArray]]=[]
+    for imgpath in sourceimagePaths:
+        with Image.open(imgpath,"r") as img:
+            array=np.array(img)
+            vsplit = np.vsplit(array,2)
+            
+            images.append((*np.hsplit(vsplit[0],2),*np.hsplit(vsplit[1],2)))
+    for image in images:
+        print(image)
+    return images
+        
+def makeExtractedImageArrays(sourceArrays:list[tuple[npt.NDArray,npt.NDArray,npt.NDArray,npt.NDArray]]):
+    outImages:dict[int,npt.NDArray]={}
+    for key,mapping in MAPPINGS_CTM_TO_COMPACT.items():
+        top=np.concatenate((sourceArrays[mapping[0]][0],sourceArrays[mapping[1]][1]),axis=1)
+        bottom=np.concatenate((sourceArrays[mapping[2]][2],sourceArrays[mapping[3]][3]),axis=1)
+        merged=np.concatenate((top,bottom),axis=0)
+        outImages[key]=merged
+    return outImages
+
+def saveImages(images:dict[int,npt.NDArray],startingIndex=0):
+    for name,img in images.items():
+        Image.fromarray(img).save(f"{name+startingIndex}.png")
+        
 if __name__ == "__main__":
-    testCTMMappings()
-    sys.exit()
+    if(sys.argv.__len__()<=1):
+        testCTMMappings()
+        sys.exit()
     propFile=sys.argv[1]
+    imgDir=os.path.dirname(propFile)
     props=getProps(propFile)
+    if(props["method"]!="ctm_compact"):
+        print("Can only convert from ctm_compact to ctm")
+        sys.exit()
     images=getImagesNames(props)
-    print(images)
+    imagePaths=[os.path.join(imgDir,imgName) for imgName in images]
+    print(imagePaths)
+    
+    arrays=makeSourceImageArrays(imagePaths)
+    extracted=makeExtractedImageArrays(arrays)
+    
+    os.chdir(imgDir)
+    os.makedirs("out",exist_ok=True)
+    os.chdir("out")
+    
+    startingIndex=5
+    saveImages(extracted,startingIndex)
+    props["method"]="ctm"
+    props["tiles"]=f"{startingIndex}-{startingIndex+46}"
+    saveProps(os.path.basename(propFile),props)
+    
+    
